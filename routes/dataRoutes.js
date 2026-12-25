@@ -386,7 +386,9 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         const reasons = [];
 
         if(salesRow.item_name == "" || salesRow.item_name == null) continue;
-        const isRemoved = removedData.some(([removedName]) => removedName === salesRow.item_name);
+        const isRemoved = removedData.some(([removedName]) =>
+            normalizeLookupValue(removedName) === normalizeLookupValue(salesRow.item_name)
+        );
 
         const isPriority = priorityNames.has(normalizeLookupValue(salesRow.item_name));
         const isHighValue = highValueCodes.has(normalizeLookupValue(salesRow.code));
@@ -464,7 +466,11 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
                 ? 'Warehouse quantity exists; wholesale order quantity cancelled'
                 : 'Warehouse quantity is included in available stock');
         }
-            if (wholesalePacks > 0) {
+            if (isRemoved) {
+                wholesalePacks = 0;
+                reasons.length = 0;
+                reasons.push('Removed item');
+            } else if (wholesalePacks > 0) {
                 reasons.push(minimumStockRuleApplied
                 ? 'Minimum stock rule applied: required stock increased to reach 5 units'
                 : `Stock below target for the ${salesBand} sales band`);
