@@ -125,6 +125,42 @@ const readHighValueFile = tempFilePath => {
     return items;
 };
 
+const readPriorityFile = tempFilePath => {
+    if (typeof tempFilePath !== 'string' || !tempFilePath.trim()) {
+        throw new Error('tempFilePath is required');
+    }
+
+    const uploadDirectory = path.resolve('/tmp/uploads');
+    const filePath = path.resolve(tempFilePath);
+    if (path.dirname(filePath) !== uploadDirectory || !fs.existsSync(filePath)) {
+        throw new Error('Uploaded file was not found');
+    }
+
+    const workbook = XLSX.readFile(filePath);
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
+    const headerRowIndex = rows.findIndex(row => row.map(normalizeExcelHeader).includes('product'));
+
+    if (headerRowIndex < 0) {
+        throw new Error('Could not find a Product header');
+    }
+
+    const headers = rows[headerRowIndex].map(normalizeExcelHeader);
+    const productIndex = headers.indexOf('product');
+    const codeIndex = headers.indexOf('code');
+    const items = rows.slice(headerRowIndex + 1).map(row => {
+        const name = String(row[productIndex] ?? '').trim();
+        const code = codeIndex < 0 ? null : String(row[codeIndex] ?? '').trim() || null;
+        return name ? { name, code } : null;
+    }).filter(Boolean);
+
+    if (!items.length) {
+        throw new Error('No product names found beneath the Product header');
+    }
+
+    return items;
+};
+
 router.post('/preview/highvalue', (req, res) => {
     try {
         res.status(200).json(readHighValueFile(req.body.tempFilePath));
@@ -139,6 +175,25 @@ router.post('/upload/highvalue', async (req, res) => {
         await HighValueItem.deleteMany({});
         await HighValueItem.insertMany(items);
         res.status(200).json({ message: 'High value data uploaded successfully', count: items.length });
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
+});
+
+router.post('/preview/priority', (req, res) => {
+    try {
+        res.status(200).json(readPriorityFile(req.body.tempFilePath));
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
+});
+
+router.post('/upload/priority', async (req, res) => {
+    try {
+        const items = readPriorityFile(req.body.tempFilePath);
+        await PriorityItems.deleteMany({});
+        await PriorityItems.insertMany(items);
+        res.status(200).json({ message: 'Priority data uploaded successfully', count: items.length });
     } catch (err) {
         res.status(400).json({ message: err.message });
     }

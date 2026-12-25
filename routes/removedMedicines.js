@@ -3,7 +3,7 @@ const multer = require('multer');
 const xlsx = require('xlsx');
 const fs = require('fs');
 const path = require('path');
-const PriorityItems = require('../models/priorityItems');
+const RemovedMedicines = require('../models/removedMedicines');
 
 const router = express.Router();
 
@@ -35,7 +35,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     }));
 
     // Save the data to MongoDB
-    await PriorityItems.insertMany(medicines);
+    await RemovedMedicines.insertMany(medicines);
 
     // Clean up the uploaded file
     fs.unlinkSync(filePath);
