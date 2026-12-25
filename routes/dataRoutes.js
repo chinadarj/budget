@@ -383,7 +383,7 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
 
     const outputData = [];
     for (const salesRow of salesReports) {
-        let reason = "";
+        const reasons = [];
 
         if(salesRow.item_name == "" || salesRow.item_name == null) continue;
         const isRemoved = removedData.some(([removedName]) => removedName === salesRow.item_name);
@@ -403,6 +403,7 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         let roundedToPacksLoose = 0;
         let wholesalePacks = 0;
         let actualPacksRequired = 0;
+        let stockCoverageExceeded = false;
 
         let salesQtyInPacks = salesQty / packing;
         let actualStockInPacks = actualStock / packing;
@@ -412,11 +413,14 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         if (billCount > 1) {
             const stockPer = (actualStockInPacks / salesQtyInPacks) * 100;
             if (salesQtyInPacks > 60) {
-                requiredStock = stockPer > predicationGT60 ? 0 : (salesQtyInPacks * (18 / 61)) - actualStockInPacks;
+                stockCoverageExceeded = stockPer > predicationGT60;
+                requiredStock = stockCoverageExceeded ? 0 : (salesQtyInPacks * (18 / 61)) - actualStockInPacks;
             } else if (salesQtyInPacks > 6) {
-                requiredStock = stockPer > predicationLT60 ? 0 : (salesQtyInPacks * (38 / 61)) - actualStockInPacks;
+                stockCoverageExceeded = stockPer > predicationLT60;
+                requiredStock = stockCoverageExceeded ? 0 : (salesQtyInPacks * (38 / 61)) - actualStockInPacks;
             } else {
-                requiredStock = stockPer > predicationLT6 ? 0 : (salesQtyInPacks * (55 / 61)) - actualStockInPacks;
+                stockCoverageExceeded = stockPer > predicationLT6;
+                requiredStock = stockCoverageExceeded ? 0 : (salesQtyInPacks * (55 / 61)) - actualStockInPacks;
             }
 
             requiredStock = Math.max(0, requiredStock);
@@ -437,12 +441,27 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
             } else {
                 wholesalePacks = actualPacksRequired;
             }
+
+            if (wholesalePacks === 0) {
+                if (stockCoverageExceeded) {
+                    reasons.push('Current stock coverage exceeds the threshold for this sales band');
+                } else if (requiredStock <= 0) {
+                    reasons.push('No additional stock is required after stock calculation');
+                } else if (roundedToPacksLoose === 0) {
+                    reasons.push('Required quantity is below one pack and was rounded down');
+                } else {
+                    reasons.push('Required quantity rounds to zero wholesale packs');
+                }
+            }
         } else {
-            reason += " |Bill Count <=1";
+            reasons.push('Bill count is 1 or less');
         }
-        if(warehouseQty>0) {
+        if (warehouseQty > 0) {
+            const orderBeforeTransferOverride = wholesalePacks;
             wholesalePacks = 0;
-            reason+=" Recent transfer exist";
+            reasons.push(orderBeforeTransferOverride > 0
+                ? 'Warehouse quantity exists; wholesale order quantity cancelled'
+                : 'Warehouse quantity is included in available stock');
         }
 
         if (salesRow.item_name !== "") {
@@ -459,7 +478,7 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
                 'rounded_to_packs': roundedToPacksLoose,
                 'actual_pack_required': actualPacksRequired,
                 'rounded_to_wholesales': wholesalePacks,
-                'Reason': reason,
+                'Reason': reasons.join(' | '),
                 'Is High Value': isHighValue ? 'Yes' : 'No',
                 'Is Priority': isPriority ? 'Yes' : 'No',
                 'isPriority': isPriority
