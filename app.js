@@ -13,7 +13,8 @@ const removedMedicinesRoute = require('./routes/removedMedicines');
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret'; // Use a secure secret in production
-const mongoURI = process.env.MONGO_URI || 'mongodb://localhost:27017/your_database_name';
+const mongoURI = process.env.MONGO_URI;
+let mongoConnectionPromise;
 
 // Middleware
 app.use(cors());
@@ -26,10 +27,41 @@ app.use((req, res, next) => {
   next();
 });
 
-// Connect to MongoDB
-mongoose.connect(mongoURI)
-  .then(() => console.log('MongoDB connection successful!'))
-  .catch((err) => console.error('MongoDB connection error:', err));
+const connectToMongo = () => {
+  if (mongoose.connection.readyState === 1) return Promise.resolve();
+  if (!mongoURI) return Promise.reject(new Error('MONGO_URI is not configured'));
+
+  if (!mongoConnectionPromise) {
+    mongoConnectionPromise = mongoose.connect(mongoURI, { serverSelectionTimeoutMS: 10000 })
+      .then(() => console.log('MongoDB connection successful!'))
+      .catch((error) => {
+        mongoConnectionPromise = null;
+        throw error;
+      });
+  }
+
+  return mongoConnectionPromise;
+};
+
+mongoose.connection.on('disconnected', () => {
+  mongoConnectionPromise = null;
+});
+
+app.use('/api', async (req, res, next) => {
+  const databaseFreePaths = ['/upload/temp', '/preview/highvalue', '/preview/priority'];
+  if (databaseFreePaths.includes(req.path)) return next();
+
+  try {
+    await connectToMongo();
+    next();
+  } catch (error) {
+    console.error('MongoDB connection failed:', error.name, error.code || '');
+    res.status(503).json({
+      message: 'Database unavailable',
+      error: 'Could not connect to MongoDB. Check MONGO_URI and database network access.',
+    });
+  }
+});
 
 // Mount Routes
 app.use('/api', authRoutes); // <-- Register/login routes
