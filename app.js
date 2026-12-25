@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const path = require('path');
 const jwt = require('jsonwebtoken');
@@ -5,15 +6,13 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const authRoutes = require('./routes/auth');
-require('dotenv').config();
 
 // Import routes and models
 const dataRoutes = require('./routes/dataRoutes');
 const removedMedicinesRoute = require('./routes/removedMedicines');
 
 const app = express();
-const PORT = 3000;
-const JWT_SECRET = 'your_secret_key';
+const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret'; // Use a secure secret in production
 const mongoURI = process.env.MONGO_URI || 'mongodb://localhost:27017/your_database_name';
 
 // Middleware
@@ -70,7 +69,7 @@ module.exports = app;
 
 // Start server locally (ONLY when run directly, not by Lambda)
 if (require.main === module) {
-  const PORT = process.env.PORT || 3000;
+  const PORT = process.env.PORT || 3001;
   app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });

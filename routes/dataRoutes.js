@@ -1,10 +1,12 @@
 const express = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
+const path = require('path');
 const Branch = require('../models/branch');
 const SalesReport = require('../models/salesReport'); // Corrected path
 const WarehouseReport = require('../models/warehouseReport'); // Corrected path
 const SalesOrderGeneration = require('../models/salesOrderGeneration');
+const HighValueItem = require('../models/highValueItem');
 
 const mongoose = require('mongoose');
 const PriorityItems = require('../models/priorityItems');
@@ -16,10 +18,25 @@ const fs = require('fs');
 const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
-const REGION = process.env.AWS_REGION || 'ap-south-1';
-const BUCKET_NAME = process.env.AWS_BUCKET_NAME || 'budget-report-downloads'
-const s3Client = new S3Client({ region: REGION });
 
+
+
+
+
+
+
+
+
+const REGION = process.env.AWS_REGION || 'ap-south-1';
+const BUCKET_NAME = process.env.AWS_BUCKET_NAME || 'budget-report-downloads';
+
+const s3Client = new S3Client({
+    region: REGION,
+    credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+    }
+});
 // Get all branches for dropdown
 router.get('/branches', async (req, res) => {
     try {
@@ -42,6 +59,89 @@ router.post('/upload/temp', upload.single('file'), (req, res) => {
         return res.status(400).json({ message: 'No file uploaded' });
     }
     res.status(200).json({ tempFilePath: req.file.path });
+});
+
+const highValueColumns = [
+    ['main_company', 'maincompany'],
+    ['marketing_company', 'marketingcompany'],
+    ['group', 'group'],
+    ['code', 'code'],
+    ['product', 'product'],
+    ['packing', 'packing'],
+    ['pur_rate', 'purrate'],
+    ['ptr', 'ptr'],
+    ['mrp', 'mrp'],
+    ['rack_no', 'rackno'],
+    ['stock', 'stock'],
+    ['tax', 'tax'],
+    ['g_rack', 'grack'],
+];
+
+const normalizeExcelHeader = value => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const readHighValueFile = tempFilePath => {
+    if (typeof tempFilePath !== 'string' || !tempFilePath.trim()) {
+        throw new Error('tempFilePath is required');
+    }
+
+    const uploadDirectory = path.resolve('/tmp/uploads');
+    const filePath = path.resolve(tempFilePath);
+    if (path.dirname(filePath) !== uploadDirectory || !fs.existsSync(filePath)) {
+        throw new Error('Uploaded file was not found');
+    }
+
+    const workbook = XLSX.readFile(filePath);
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
+    const headerRowIndex = rows.findIndex(row => {
+        const headers = row.map(normalizeExcelHeader);
+        return headers.includes('code') && headers.includes('product');
+    });
+
+    if (headerRowIndex < 0) {
+        throw new Error('Could not find a header row containing Code and Product');
+    }
+
+    const headers = rows[headerRowIndex].map(normalizeExcelHeader);
+    const items = rows.slice(headerRowIndex + 1).map(row => {
+        const item = {};
+        for (const [field, header] of highValueColumns) {
+            const index = headers.indexOf(header);
+            let value = index < 0 ? null : row[index];
+            if (typeof value === 'string') value = value.replace(/\*/g, '').trim();
+            if (['pur_rate', 'ptr', 'mrp', 'stock'].includes(field) && value !== null && value !== '') {
+                const numericValue = typeof value === 'number' ? value : Number(String(value).replace(/,/g, ''));
+                value = Number.isFinite(numericValue) ? numericValue : null;
+            }
+            item[field] = value === '' ? null : value;
+        }
+        return item;
+    }).filter(item => item.code && item.product);
+
+    if (!items.length) {
+        throw new Error('No product rows found beneath the Code and Product headers');
+    }
+
+    return items;
+};
+
+router.post('/preview/highvalue', (req, res) => {
+    try {
+        res.status(200).json(readHighValueFile(req.body.tempFilePath));
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
+});
+
+router.post('/upload/highvalue', async (req, res) => {
+    try {
+        const items = readHighValueFile(req.body.tempFilePath);
+        await HighValueItem.deleteMany({});
+        await HighValueItem.insertMany(items);
+        res.status(200).json({ message: 'High value data uploaded successfully', count: items.length });
+    } catch (err) {
+        res.status(400).json({ message: err.message });
+    }
 });
 
 // Route to upload and process sales report
