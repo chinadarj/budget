@@ -1,6 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
+const ExcelJS = require('exceljs');
 const path = require('path');
 const Branch = require('../models/branch');
 const SalesReport = require('../models/salesReport'); // Corrected path
@@ -376,9 +377,13 @@ const processWarehouseReport = (warehouseData, branch_id, salesOrderId) => {
         .filter(row => row);
 };
 
+const normalizeLookupValue = value => String(value ?? '').trim().toLowerCase();
+
 // Calculates required stock
-const calculateRequiredStock = (salesReports, warehouseReports, removedData, predicationParams, priorityItems) => {
+const calculateRequiredStock = (salesReports, warehouseReports, removedData, predicationParams, priorityItems, highValueItems) => {
     const { predicationGT60, predicationLT60, predicationLT6 } = predicationParams;
+    const priorityNames = new Set(priorityItems.map(item => normalizeLookupValue(item.name)).filter(Boolean));
+    const highValueCodes = new Set(highValueItems.map(item => normalizeLookupValue(item.code)).filter(Boolean));
 
     const outputData = [];
     for (const salesRow of salesReports) {
@@ -387,7 +392,8 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         if(salesRow.item_name == "" || salesRow.item_name == null) continue;
         const isRemoved = removedData.some(([removedName]) => removedName === salesRow.item_name);
 
-        const isPriority = priorityItems.some(item => item.name === salesRow.item_name);
+        const isPriority = priorityNames.has(normalizeLookupValue(salesRow.item_name));
+        const isHighValue = highValueCodes.has(normalizeLookupValue(salesRow.code));
 
         const warehouseRow = warehouseReports.find(w => w.item_name === salesRow.item_name);
         const currentStock = salesRow.stock;
@@ -458,6 +464,8 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
                 'actual_pack_required': actualPacksRequired,
                 'rounded_to_wholesales': wholesalePacks,
                 'Reason': reason,
+                'Is High Value': isHighValue ? 'Yes' : 'No',
+                'Is Priority': isPriority ? 'Yes' : 'No',
                 'isPriority': isPriority
             });
         }
@@ -493,15 +501,26 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
 //     return outputFilePath;
 // };
 
-const generateOutputFile = (data, branchName, dateStr, sheetName = 'RequiredStock') => {
+const generateOutputFile = async (data, branchName, dateStr, sheetName = 'RequiredStock') => {
   const sanitizedBranch = branchName.replace(/\s+/g, '_'); // replace spaces with underscores
   const fileName = `PO_${sanitizedBranch}_${dateStr}.xlsx`;
   const filePath = `/tmp/${fileName}`;
 
-  const outputSheet = XLSX.utils.json_to_sheet(data);
-  const outputWorkbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(outputWorkbook, outputSheet, sheetName);
-  XLSX.writeFile(outputWorkbook, filePath);
+    const outputWorkbook = new ExcelJS.Workbook();
+    const outputSheet = outputWorkbook.addWorksheet(sheetName);
+    if (data.length) {
+        outputSheet.columns = Object.keys(data[0]).map(key => ({ header: key, key }));
+        data.forEach(item => {
+            const row = outputSheet.addRow(item);
+            if (item['Is High Value'] === 'Yes') {
+                row.eachCell(cell => {
+                    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFF0000' } };
+                    cell.font = { ...cell.font, color: { argb: 'FFFFFFFF' } };
+                });
+            }
+        });
+    }
+    await outputWorkbook.xlsx.writeFile(filePath);
 
   return { filePath, fileName }; // return both
 };
@@ -515,7 +534,10 @@ router.post('/generate', async (req, res) => {
 
         validateRequest(branch_id, salesFilePath, warehouseFilePath);
         
-        const priorityItems = await PriorityItems.find({});
+        const [priorityItems, highValueItems] = await Promise.all([
+            PriorityItems.find({}),
+            HighValueItem.find({}),
+        ]);
         const removedData = readExcelFile(removedFilePath, 0, 1);
 
         const salesOrder = await createSalesOrder(branch_id);
@@ -534,7 +556,14 @@ router.post('/generate', async (req, res) => {
             predicationLT6: (29.9 / 61) * 100,
         };
 
-        const outputData = calculateRequiredStock(salesReports, warehouseReports, removedData, predicationParams,priorityItems);
+        const outputData = calculateRequiredStock(
+            salesReports,
+            warehouseReports,
+            removedData,
+            predicationParams,
+            priorityItems,
+            highValueItems
+        );
         // const outputFilePath = generateOutputFile(outputData);
 
         // Generate Excel and upload to S3
@@ -542,7 +571,7 @@ router.post('/generate', async (req, res) => {
         const branchName = branch?.name || 'UnknownBranch';
         const dateStr = new Date().toISOString().slice(0, 10); // yyyy-mm-dd
 
-        const { filePath, fileName } = generateOutputFile(outputData, branchName, dateStr);
+        const { filePath, fileName } = await generateOutputFile(outputData, branchName, dateStr);
 
         const fileBuffer = fs.readFileSync(filePath);
         const s3Key = `outputs/${fileName}`;

@@ -187,9 +187,10 @@ document.getElementById('generate-button').addEventListener('click', async () =>
 
         const data = await response.json();
 
-        if (response.ok && data.outputFilePath) {
+        const downloadUrl = data.downloadUrl || (data.outputFilePath && `${API_BASE}/${data.outputFilePath}`);
+
+        if (response.ok && downloadUrl) {
             alert(data.message || 'Report generated successfully!');
-            const downloadUrl = `${API_BASE}/${data.outputFilePath}`;
             const a = document.createElement('a');
             a.href = downloadUrl;
             a.download = ''; // Let browser handle filename
