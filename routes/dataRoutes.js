@@ -404,8 +404,10 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         let wholesalePacks = 0;
         let actualPacksRequired = 0;
         let stockCoverageExceeded = false;
+        let minimumStockRuleApplied = false;
 
         let salesQtyInPacks = salesQty / packing;
+        const salesBand = salesQtyInPacks > 60 ? 'high-sales' : salesQtyInPacks > 6 ? 'medium-sales' : 'low-sales';
         let actualStockInPacks = actualStock / packing;
         let currentStockInPacks = currentStock / packing;
         let warehouseQtyInPacks = warehouseQty / packing;
@@ -424,9 +426,8 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
             }
 
             requiredStock = Math.max(0, requiredStock);
-            requiredStock = (packing > 1 && packing < 31)
-                ? (requiredStock + currentStock < 4 ? 5 - currentStock : requiredStock)
-                : requiredStock;
+            minimumStockRuleApplied = packing > 1 && packing < 31 && requiredStock + currentStock < 4;
+            requiredStock = minimumStockRuleApplied ? 5 - currentStock : requiredStock;
 
             const exactRequiredQty = requiredStock;
 
@@ -463,6 +464,11 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
                 ? 'Warehouse quantity exists; wholesale order quantity cancelled'
                 : 'Warehouse quantity is included in available stock');
         }
+            if (wholesalePacks > 0) {
+                reasons.push(minimumStockRuleApplied
+                ? 'Minimum stock rule applied: required stock increased to reach 5 units'
+                : `Stock below target for the ${salesBand} sales band`);
+            }
 
         if (salesRow.item_name !== "") {
             outputData.push({
