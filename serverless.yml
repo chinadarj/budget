@@ -12,6 +12,7 @@ provider:
 functions:
   app:
     handler: handler.handler
+    timeout: 30
     events:
       - httpApi:
           path: /{proxy+}
