@@ -468,16 +468,12 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
     }
 
     outputData.sort((a, b) => {
-        // Highest priority: actual_required > 0 and isPriority === true
-        if (a.actual_required > 0 && a.isPriority && !(b.actual_required > 0 && b.isPriority)) {
-            return -1;
-        }
-        if (b.actual_required > 0 && b.isPriority && !(a.actual_required > 0 && a.isPriority)) {
-            return 1;
-        }
-    
-        // Fallback to original sorting logic
-        return b.actual_required - a.actual_required || b.salesQty - a.salesQty;
+        const aGroup = a.isPriority && a.rounded_to_wholesales > 0 ? 0 : a.rounded_to_wholesales > 0 ? 1 : 2;
+        const bGroup = b.isPriority && b.rounded_to_wholesales > 0 ? 0 : b.rounded_to_wholesales > 0 ? 1 : 2;
+
+        return aGroup - bGroup ||
+            b.actual_required - a.actual_required ||
+            b.salesQtyInPacks - a.salesQtyInPacks;
     });
 
     const cleanedOutputData = outputData.map(({ isPriority, ...rest }) => rest);
