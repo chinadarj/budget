@@ -32,11 +32,7 @@ const REGION = process.env.AWS_REGION || 'ap-south-1';
 const BUCKET_NAME = process.env.AWS_BUCKET_NAME || 'budget-report-downloads';
 
 const s3Client = new S3Client({
-    region: REGION,
-    credentials: {
-        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
-    }
+    region: REGION
 });
 // Get all branches for dropdown
 router.get('/branches', async (req, res) => {
