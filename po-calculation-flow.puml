@@ -1,0 +1,218 @@
+@startuml POCalculationLogic
+title Purchase Order - Stock Calculation Logic
+
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor White
+  BorderColor #374151
+  FontColor #111827
+}
+skinparam note {
+  BackgroundColor #FFFDE7
+  BorderColor #D4A72C
+}
+
+start
+partition "1. Load inputs" {
+  :Load sales rows from branch sales spreadsheet;
+  note right
+    SALES DATA
+
+    Imported fields:
+    Product Name, Code, Category,
+    Packs, SaleQty, CurrentStock,
+    BillCount
+
+    Used for matching and stock calculation:
+    Product Name, Code, Category,
+    Packs, SaleQty, CurrentStock,
+    BillCount
+  end note
+
+  :Load warehouse rows from warehouse spreadsheet;
+  note right
+    WAREHOUSE DATA
+
+    Imported fields:
+    BillNo, Bill Date, Product Name,
+    Packing, Qty, Free Qty, Amount
+
+    Used for matching and transfer calculation:
+    Product Name and Qty
+  end note
+
+  :Load priority items from database;
+  note right
+    PRIORITY ITEM DATA
+
+    Stored fields: name, code
+    Used for matching: name
+  end note
+
+  :Load high-value items from database;
+  note right
+    HIGH-VALUE ITEM DATA
+
+    Stored fields: main_company, marketing_company,
+    group, code, product, packing, pur_rate,
+    ptr, mrp, rack_no, stock, tax, g_rack
+
+    Used for matching: code
+  end note
+
+  :Load removed-item names and codes from uploaded spreadsheet;
+  note right
+    REMOVED ITEM DATA
+
+    The spreadsheet has no header row; every row,
+    starting with the first, contains Name and Code.
+
+    The Code column is compared with the sales Code
+    after trimming surrounding whitespace and ignoring case.
+  end note
+
+  :Set calculation thresholds:
+  note right
+    GT60 threshold = (12 / 61) × 100
+    LT60 threshold = (15 / 61) × 100
+    LT6 threshold  = (29.9 / 61) × 100
+  end note
+}
+
+partition "2. Process each sales row" {
+  repeat
+    :Take the next sales row;
+    if (Product name is present?) then (yes)
+      :Find exact matching warehouse row by product name;
+
+      :Read packing, sales quantity, current stock,
+       bill count, category and code;
+
+      :Convert quantities to packs:
+      note right
+        salesQtyInPacks = sales quantity / packing
+        warehouseQty = warehouse quantity × packing
+        warehouseQtyInPacks = warehouseQty / packing
+        actualStock = currentStock + warehouseQty
+        actualStockInPacks = actualStock / packing
+        currentStockInPacks = currentStock / packing
+      end note
+
+      partition "3. Calculate required stock" {
+        if (billCount > 1?) then (yes)
+          :stockPercent =
+          (actualStockInPacks / salesQtyInPacks) × 100;
+
+          if (salesQtyInPacks > 60?) then (yes)
+            if (stockPercent > GT60 threshold?) then (yes)
+              :requiredStock = 0;
+            else (no)
+              :requiredStock =
+              (salesQtyInPacks × 18/61)
+              - actualStockInPacks;
+            endif
+          elseif (salesQtyInPacks > 6?) then (yes)
+            if (stockPercent > LT60 threshold?) then (yes)
+              :requiredStock = 0;
+            else (no)
+              :requiredStock =
+              (salesQtyInPacks × 38/61)
+              - actualStockInPacks;
+            endif
+          else (salesQtyInPacks <= 6)
+            if (stockPercent > LT6 threshold?) then (yes)
+              :requiredStock = 0;
+            else (no)
+              :requiredStock =
+              (salesQtyInPacks × 55/61)
+              - actualStockInPacks;
+            endif
+          endif
+
+          :requiredStock = max(0, requiredStock);
+
+          if (packing > 1 and packing < 31?) then (yes)
+            if (requiredStock + currentStock < 4?) then (yes)
+              :requiredStock = 5 - currentStock;
+            endif
+          endif
+
+          :Save exact required stock;
+
+          if (category == "GENERIC"?) then (yes)
+            :roundedToPacks = ceil(requiredStock);
+          else (no)
+            :roundedToPacks = floor(requiredStock);
+          endif
+
+          :actualPacksRequired = roundedToPacks;
+
+          if (packing == 1?) then (yes)
+            :roundedToWholesale = actualPacksRequired;
+          else (no)
+            :roundedToWholesale =
+            ceil(actualPacksRequired / 10) × 10;
+          endif
+        else (no)
+          :Set requiredStock = 0;
+          :Set all PO quantities = 0;
+          :Reason = "Bill Count <=1";
+        endif
+      }
+
+      partition "4. Apply transfer override" {
+        if (warehouse quantity > 0?) then (yes)
+          :roundedToWholesale = 0;
+          :Append "Recent transfer exist" to reason;
+        endif
+      }
+
+      partition "5. Mark and append row" {
+        :isPriority = product name exists in priority list;
+        :isHighValue = code exists in high-value list;
+        :isRemoved = product name exists in removed-item list;
+
+        note right
+          Removed items are marked as matches but are
+          retained in the output with wholesale quantity 0.
+          Calculated stock and pack values remain for reference.
+        end note
+
+        if (isRemoved?) then (yes)
+          :Set roundedToWholesale = 0;
+          :Replace reason with "Removed item";
+        else (no)
+          :Keep calculated wholesale quantity and reason;
+        endif
+
+        :Append the result row to outputData;
+      }
+    else (no)
+      :Skip the sales row;
+    endif
+  repeat while (More sales rows?) is (yes)
+}
+
+partition "6. Sort purchase-order output" {
+  :Sort rows in this order:
+  note right
+    1. Priority rows with wholesale quantity > 0
+    2. Other rows with wholesale quantity > 0
+    3. Rows with wholesale quantity = 0
+
+    Within each group:
+      higher actual_required first
+      then higher salesQtyInPacks first
+  end note
+}
+
+partition "7. Generate purchase order" {
+  :Create RequiredStock worksheet;
+  :Include current stock, sales, transfer, required,
+   rounded pack and wholesale quantities;
+  :Highlight rows marked as high value;
+  :Write Excel file and upload as the PO output;
+}
+
+stop
+@enduml

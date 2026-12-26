@@ -1,0 +1,137 @@
+@startuml PurchaseOrderActivity
+title Excel Upload to Purchase Order
+
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor White
+  BorderColor #374151
+  FontColor #111827
+}
+
+start
+:User opens React application;
+if (JWT already in localStorage?) then (yes)
+else (no)
+  :Submit username and password;
+  :POST /api/login;
+  :API loads user and checks bcrypt password and isActive;
+  if (Login succeeds?) then (yes)
+    :API signs 1-hour JWT;
+    :React stores JWT in localStorage;
+  else (no)
+    :Show login error;
+    stop
+  endif
+endif
+
+:GET /api/branches;
+:API reads branches from MongoDB;
+:User selects branch;
+
+repeat
+  :User selects sales, warehouse, or removed-item Excel file;
+  :React POST /api/upload/temp as multipart/form-data;
+  :Multer writes file to /tmp/uploads;
+  :API returns tempFilePath;
+  :React retains tempFilePath;
+repeat while (Any required file left to upload?) is (yes)
+
+:User clicks Generate;
+:React POST /api/generate with branch_id and three paths;
+:React includes Bearer JWT;
+:API validates branch_id, salesFilePath, and warehouseFilePath;
+if (Request validation fails?) then (yes)
+  :API responds with HTTP 500 error;
+  :React shows generation error;
+  stop
+else (no)
+  :API reads priority_items from MongoDB;
+  :API reads removed workbook from sheet 0, row offset 1;
+  :Create SalesOrderGeneration record;
+
+  :Read sales workbook from sheet 0, row offset 2;
+  :Use first remaining row as headers;
+  :Map category, code, product, packs, sales qty, stock, bill count;
+  :Insert SalesReport rows in MongoDB;
+
+  :Read warehouse workbook from sheet 0, row offset 6;
+  :Map bill, date, product, packing, quantity, free quantity, amount;
+  :Insert WarehouseReport rows in MongoDB;
+
+  :Calculate required stock for each sales item;
+  note right
+    Match warehouse item by exact product name.
+    Calculate stock/sales in packs and apply bill-count and
+    sales-volume thresholds. Round quantities by category.
+    If a recent transfer exists, wholesale quantity becomes zero.
+    Priority matches affect sorting of the output.
+    Removed-item matches are computed but do not currently
+    exclude products from the order.
+  end note
+
+  :Read branch name from MongoDB;
+  :Write RequiredStock Excel file under /tmp;
+  :Upload workbook to S3 outputs/;
+  :Create 1-hour signed download URL;
+  :API returns URL, branch, date, and outputData;
+  :React displays result grid and auto-downloads workbook;
+  :User receives purchase order;
+endif
+stop
+
+note right
+  Current wiring notes:
+  - /api/generate receives a JWT but is not attached to authMiddleware.
+  - React services/api.js currently uses http://localhost:3001.
+  - HighValueItem records are not read by PO generation.
+  - Lambda timeout is configured in serverless.yml.
+end note
+@enduml
+
+@startuml ReferenceUploadActivity
+title Priority and High-Value List Uploads
+
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor White
+  BorderColor #374151
+  FontColor #111827
+}
+
+start
+:User opens Priority Upload or High Value Upload;
+:Select .xls or .xlsx file;
+:POST /api/upload/temp;
+:Multer stores file in /tmp/uploads;
+:React receives tempFilePath;
+
+if (Preview requested?) then (yes)
+  if (Priority list?) then (yes)
+    :POST /api/preview/priority;
+    :Parse rows under Product header;
+  else (high value)
+    :POST /api/preview/highvalue;
+    :Find Code and Product headers and parse rows;
+  endif
+  :Return parsed rows to UI;
+endif
+
+if (Priority list?) then (yes)
+  :POST /api/upload/priority;
+  :Parse Product names and optional Code;
+  :Replace priority_items collection in MongoDB;
+  :Return imported count;
+else (high value)
+  :POST /api/upload/highvalue;
+  :Parse company, product, price, stock, rack, and tax fields;
+  :Replace high_value_items collection in MongoDB;
+  :Return imported count;
+endif
+
+note right
+  Priority entries influence PO result sorting.
+  High-value entries are stored but are not currently used
+  by the /api/generate flow. Both uploads replace their collection.
+end note
+stop
+@enduml

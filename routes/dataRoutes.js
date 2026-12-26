@@ -386,8 +386,8 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
         const reasons = [];
 
         if(salesRow.item_name == "" || salesRow.item_name == null) continue;
-        const isRemoved = removedData.some(([removedName]) =>
-            normalizeLookupValue(removedName) === normalizeLookupValue(salesRow.item_name)
+        const isRemoved = removedData.some(([, removedCode]) =>
+            normalizeLookupValue(removedCode) === normalizeLookupValue(salesRow.code)
         );
 
         const isPriority = priorityNames.has(normalizeLookupValue(salesRow.item_name));
@@ -561,7 +561,7 @@ router.post('/generate', async (req, res) => {
             PriorityItems.find({}),
             HighValueItem.find({}),
         ]);
-        const removedData = readExcelFile(removedFilePath, 0, 1);
+        const removedData = readExcelFile(removedFilePath, 0, 0);
 
         const salesOrder = await createSalesOrder(branch_id);
 
