@@ -69,6 +69,7 @@ partition "1. Load inputs" {
 
     The Code column is compared with the sales Code
     after trimming surrounding whitespace and ignoring case.
+    Leading zeros are ignored for numeric-only codes.
   end note
 
   :Set calculation thresholds:

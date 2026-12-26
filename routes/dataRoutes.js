@@ -374,6 +374,12 @@ const processWarehouseReport = (warehouseData, branch_id, salesOrderId) => {
 };
 
 const normalizeLookupValue = value => String(value ?? '').trim().toLowerCase();
+const normalizeItemCode = value => {
+    const normalizedCode = normalizeLookupValue(value);
+    return /^\d+$/.test(normalizedCode)
+        ? normalizedCode.replace(/^0+(?=\d)/, '')
+        : normalizedCode;
+};
 
 // Calculates required stock
 const calculateRequiredStock = (salesReports, warehouseReports, removedData, predicationParams, priorityItems, highValueItems) => {
@@ -387,7 +393,7 @@ const calculateRequiredStock = (salesReports, warehouseReports, removedData, pre
 
         if(salesRow.item_name == "" || salesRow.item_name == null) continue;
         const isRemoved = removedData.some(([, removedCode]) =>
-            normalizeLookupValue(removedCode) === normalizeLookupValue(salesRow.code)
+            normalizeItemCode(removedCode) === normalizeItemCode(salesRow.code)
         );
 
         const isPriority = priorityNames.has(normalizeLookupValue(salesRow.item_name));
